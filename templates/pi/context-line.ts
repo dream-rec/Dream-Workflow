@@ -5,20 +5,19 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 
 /**
  * pi-footer 的上下文行：后端 | 进度条 当前/窗口 百分比 | 实际触发 token。
- * 进度条用 Nerd Font 的 Fira 进度字形（U+EE00–EE05），高度与图标一致，只上前景色。
+ * 边框单独着色，流光经过时不改变填充颜色。
  * 百分比按原始模型窗口；阈值按扣除输出预留后的有效窗口换算成 token。
  */
 const STATUS_KEY = "ctx-line";
 const BACKEND_KEY = "__piContextBackend";
-const BAR_WIDTH = 24;
+const BAR_WIDTH = 22;
+const SWEEP_MS = 3800;
+const GLOW_WIDTH = 6;
 const DEFAULT_MAGIC_THRESHOLD = 65;
 const DEFAULT_BILLION_THRESHOLD = 75;
 const MAX_OUTPUT_RESERVE_RATIO = 0.25;
 
-// [左端, 中段, 右端]
-const EMPTY_GLYPHS = ["\uee00", "\uee01", "\uee02"] as const;
-const FILLED_GLYPHS = ["\uee03", "\uee04", "\uee05"] as const;
-const ICON = "\uf51e";
+const ICON = "\ue225";
 const FLAG = "\uf024";
 
 type Backend = "magic" | "billion";
@@ -33,6 +32,8 @@ const MUTED: Rgb = [110, 118, 150];
 const SEP: Rgb = [200, 200, 210];
 const EMPTY: Rgb = [78, 82, 108];
 const DANGER: Rgb = [150, 64, 86];
+const GLOW: Rgb = [178, 234, 255];
+const FILL_BASE: Rgb = [16, 20, 30];
 const SOFT_RED: Rgb = [200, 110, 130];
 const RED: Rgb = [247, 118, 142];
 
@@ -48,21 +49,39 @@ interface Threshold {
   tokens: number;
   label: string;
 }
-let lastLine: string | undefined;
+interface LineData {
+  backend: Backend;
+  percent: number;
+  tokens: number | undefined;
+  window: number;
+  threshold: Threshold;
+}
 
 export default function contextLine(pi: ExtensionAPI): void {
+  let lastLine: string | undefined;
+  let drawFrame: (() => void) | undefined;
+
   const update = (ctx: ExtensionContext): void => {
     if (!ctx.hasUI) return;
     try {
-      const line = renderLine(ctx);
-      if (!line || line === lastLine) return;
-      ctx.ui.setStatus(STATUS_KEY, line);
-      lastLine = line;
+      const data = readLineData(ctx);
+      if (!data) {
+        drawFrame = undefined;
+        return;
+      }
+      drawFrame = () => {
+        const line = formatLine(data);
+        if (line === lastLine) return;
+        ctx.ui.setStatus(STATUS_KEY, line);
+        lastLine = line;
+      };
+      drawFrame();
     } catch {
       // 配置或模型数据异常时保留上一行，不能因为状态栏影响会话。
     }
   };
 
+  pi.events.on("pi-footer:frame", () => drawFrame?.());
   pi.on("session_start", (_event, ctx) => update(ctx));
   pi.on("context", (_event, ctx) => update(ctx));
   pi.on("turn_end", (_event, ctx) => update(ctx));
@@ -71,12 +90,13 @@ export default function contextLine(pi: ExtensionAPI): void {
   pi.on("session_compact", (_event, ctx) => update(ctx));
   pi.on("session_tree", (_event, ctx) => update(ctx));
   pi.on("session_shutdown", (_event, ctx) => {
-    if (ctx.hasUI) ctx.ui.setStatus(STATUS_KEY, undefined);
+    drawFrame = undefined;
     lastLine = undefined;
+    if (ctx.hasUI) ctx.ui.setStatus(STATUS_KEY, undefined);
   });
 }
 
-function renderLine(ctx: ExtensionContext): string | undefined {
+function readLineData(ctx: ExtensionContext): LineData | undefined {
   const usage = ctx.getContextUsage();
   const window = usage?.contextWindow ?? ctx.model?.contextWindow ?? 0;
   if (window <= 0) return undefined;
@@ -95,17 +115,10 @@ function renderLine(ctx: ExtensionContext): string | undefined {
   const backend = currentBackend();
   const threshold = resolveThreshold(ctx, backend, capacity);
 
-  return formatLine({ backend, percent, tokens, window, threshold });
+  return { backend, percent, tokens, window, threshold };
 }
 
-function formatLine(args: {
-  backend: Backend;
-  percent: number;
-  tokens: number | undefined;
-  window: number;
-  threshold: Threshold;
-}): string {
-  const { backend, percent, tokens, window, threshold } = args;
+function formatLine({ backend, percent, tokens, window, threshold }: LineData): string {
   const used = Math.round((percent / 100) * BAR_WIDTH);
   const mark = Math.max(
     1,
@@ -130,13 +143,18 @@ function formatLine(args: {
 }
 
 function renderBar(used: number, mark: number): string {
+  const phase = (Date.now() % SWEEP_MS) / SWEEP_MS;
+  const sweep = phase * (BAR_WIDTH + 1 + GLOW_WIDTH * 2) - GLOW_WIDTH - 1;
   const cells: string[] = [];
-  for (let index = 0; index < BAR_WIDTH; index += 1) {
-    const slot = index === 0 ? 0 : index === BAR_WIDTH - 1 ? 2 : 1;
-    const filled = index < used;
-    const glyph = filled ? FILLED_GLYPHS[slot] : EMPTY_GLYPHS[slot];
-    const color = filled ? fillColor(index, mark) : index >= mark ? DANGER : EMPTY;
-    cells.push(`${fg(color)}${glyph}`);
+  // 横边贴住字符格的顶部和底部，两端从相邻格封住底色。
+  for (let index = -1; index <= BAR_WIDTH; index += 1) {
+    const light = Math.max(0, 1 - Math.abs(index - sweep) / GLOW_WIDTH);
+    const border = mixColor(index >= mark ? DANGER : EMPTY, GLOW, light ** 2);
+    const background = index >= 0 && index < used
+      ? `\x1b[48;2;${mixColor(FILL_BASE, fillColor(index, mark), 0.45).join(";")}m`
+      : "\x1b[49m";
+    const glyph = index === -1 ? "▕" : index === BAR_WIDTH ? "▏" : "\u{1fb80}";
+    cells.push(`${fg(border)}${background}${glyph}`);
   }
   return `${cells.join("")}${RESET}`;
 }
@@ -289,16 +307,17 @@ function heat(t: number): Rgb {
   for (let index = 0; index < HEAT.length - 1; index += 1) {
     const [start, from] = HEAT[index];
     const [end, to] = HEAT[index + 1];
-    if (t <= end) {
-      const ratio = end === start ? 0 : (t - start) / (end - start);
-      return [
-        Math.round(from[0] + (to[0] - from[0]) * ratio),
-        Math.round(from[1] + (to[1] - from[1]) * ratio),
-        Math.round(from[2] + (to[2] - from[2]) * ratio)
-      ];
-    }
+    if (t <= end) return mixColor(from, to, (t - start) / (end - start));
   }
   return HEAT[HEAT.length - 1][1];
+}
+
+function mixColor(from: Rgb, to: Rgb, ratio: number): Rgb {
+  return [
+    Math.round(from[0] + (to[0] - from[0]) * ratio),
+    Math.round(from[1] + (to[1] - from[1]) * ratio),
+    Math.round(from[2] + (to[2] - from[2]) * ratio)
+  ];
 }
 
 function fg(rgb: Rgb): string {

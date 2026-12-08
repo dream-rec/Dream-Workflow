@@ -5,7 +5,6 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth } from "@earendil-works/pi-tui";
 
-import { readAdvisorInfo } from "./advisor.js";
 import { isGradientColor } from "./colors.js";
 import {
   cloneConfig,
@@ -21,7 +20,7 @@ import {
   EMPTY_EXTENSION_STATUSES,
   visibleExtensionStatusRowEntries,
 } from "./extension-statuses.js";
-import { EMPTY_GIT_INFO, getGitInfo, hasEnabledGitWidgets, loadGitInfo } from "./git.js";
+import { EMPTY_GIT_INFO, SSH_GIT_REFRESH_MS, SSH_MODE, getGitInfo, hasEnabledGitWidgets, loadGitInfo } from "./git.js";
 import { RETRO_FRAME_INTERVAL_MS } from "./gradient.js";
 import { collectSessionMetrics, collectTurnMetrics } from "./metrics.js";
 import { renderStatuslines } from "./render.js";
@@ -33,9 +32,6 @@ import { WidgetStore } from "./widgets/store.js";
 interface FooterDataLike {
   getGitBranch(): string | null;
 }
-
-const ADVISOR_MODEL_WIDGET_ID = "advisor-model";
-const ADVISOR_EFFORT_WIDGET_ID = "advisor-effort";
 
 export default async function statuslineExtension(pi: ExtensionAPI): Promise<void> {
   let config = await loadConfig();
@@ -55,32 +51,38 @@ export default async function statuslineExtension(pi: ExtensionAPI): Promise<voi
     ctx.ui.setStatus(STATUS_KEY, ctx.ui.theme.fg("accent", "pi-footer"));
     ctx.ui.setFooter((tui, theme, footerData) => {
       getExtensionStatuses = () => footerData.getExtensionStatuses();
-      renderCurrentFooter = () => tui.requestRender();
-      const unsubscribeBranch = footerData.onBranchChange(() => tui.requestRender());
-      // The gradient phase is read from the clock at render time, so the footer has to be
-      // re-rendered on a timer — only while the config actually uses the animated color.
-      const animationTimer = hasAnimatedColor(config)
-        ? setInterval(() => tui.requestRender(), RETRO_FRAME_INTERVAL_MS)
+      const requestRender = () => tui.requestRender();
+      renderCurrentFooter = requestRender;
+      const unsubscribeBranch = SSH_MODE ? undefined : footerData.onBranchChange(requestRender);
+      const gitTimer = SSH_MODE && hasEnabledGitWidgets(config)
+        ? setInterval(() => getGitInfo(pi, ctx.cwd, null, requestRender), SSH_GIT_REFRESH_MS)
+        : undefined;
+      // 渐变相位在渲染时按时钟读取，进度条流光也靠这一拍推进，所以两处共用同一帧事件。
+      const animationTimer = hasAnimation(config)
+        ? setInterval(() => {
+            pi.events.emit("pi-footer:frame", undefined);
+            requestRender();
+          }, RETRO_FRAME_INTERVAL_MS)
         : undefined;
       return {
         dispose(): void {
           if (animationTimer) clearInterval(animationTimer);
-          unsubscribeBranch();
+          if (gitTimer) clearInterval(gitTimer);
+          unsubscribeBranch?.();
           if (renderCurrentFooter) renderCurrentFooter = undefined;
           getExtensionStatuses = () => EMPTY_EXTENSION_STATUSES;
         },
         invalidate(): void {},
         render(width: number): string[] {
-          syncAdvisorWidgets(eventWidgets);
           const data = collectStatuslineData(ctx, pi, footerData, eventWidgets.values, {
             config,
-            requestRender: () => tui.requestRender(),
+            requestRender,
             textVerbosity: liveTextVerbosity,
           });
           const lines = renderStatuslines(widgetStore, data, width, {
             getExtensionStatuses,
             theme,
-            requestRender: () => tui.requestRender(),
+            requestRender,
           });
           if (lines.length === 0) return [];
 
@@ -139,7 +141,6 @@ export default async function statuslineExtension(pi: ExtensionAPI): Promise<voi
       const handled = await handleArgs(args, ctx, config, async (next) => setConfig(next, ctx));
       if (handled) return;
 
-      syncAdvisorWidgets(eventWidgets);
       const previewData = collectStatuslineData(
         ctx,
         pi,
@@ -213,7 +214,7 @@ function collectStatuslineData(
     git:
       options.git ??
       (collectGit
-        ? getGitInfo(pi, ctx.cwd, footerData.getGitBranch(), options.requestRender ?? (() => {}))
+        ? getGitInfo(pi, ctx.cwd, SSH_MODE ? null : footerData.getGitBranch(), options.requestRender ?? (() => {}))
         : EMPTY_GIT_INFO),
     cwd: ctx.cwd,
     activeToolCount: pi.getActiveTools().length,
@@ -263,18 +264,13 @@ async function handleArgs(
   return true;
 }
 
-function hasAnimatedColor(config: StatuslineConfig): boolean {
+function hasAnimation(config: StatuslineConfig): boolean {
   return config.lines.some((line) =>
-    line.some((widget) => widget.enabled && isGradientColor(widget.options.fg)),
+    line.some((widget) => widget.enabled && (
+      isGradientColor(widget.options.fg) ||
+      (widget.type === "external-status" && widget.options.externalStatusKey === "ctx-line")
+    )),
   );
-}
-
-// advisor 没有对外事件，数据只能从 rpiv-advisor 的配置文件里读；读到后写进 event widget
-// 的值，未配置时清空（配置了 hideWhenEmpty 的段落随之消失，整行不再输出）。
-function syncAdvisorWidgets(eventWidgets: EventWidgetValues): void {
-  const advisor = readAdvisorInfo();
-  eventWidgets.update({ widgetId: ADVISOR_MODEL_WIDGET_ID, value: advisor.model ?? null });
-  eventWidgets.update({ widgetId: ADVISOR_EFFORT_WIDGET_ID, value: advisor.effort ?? null });
 }
 
 function getTextVerbosity(

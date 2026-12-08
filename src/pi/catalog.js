@@ -22,7 +22,7 @@ export const PI_PLUGIN_CATALOG = [
     name: 'pi-footer',
     spec: 'npm:pi-footer@0.5.1',
     label: 'pi-footer (状态栏)',
-    description: '可配置的底部状态栏：执行模型、顾问模型、目录/git/tok/s 分行显示。',
+    description: '可配置的底部状态栏：执行模型、上下文进度条、目录/git/tok/s 分行显示。',
     default: true,
     repairs: ['footer-gradient', 'footer-config', 'footer-tps', 'footer-ctx-line']
   },
@@ -38,17 +38,17 @@ export const PI_PLUGIN_CATALOG = [
   {
     id: 'magic-context',
     name: '@cortexkit/pi-magic-context',
-    spec: 'npm:@cortexkit/pi-magic-context@0.44.1',
+    spec: 'npm:@cortexkit/pi-magic-context@0.49.123',
     label: '@cortexkit/pi-magic-context (语义上下文检索)',
     description: '本地 embedding 检索上下文；Intel Mac 走上游自带的 onnxruntime-web WASM 回退。',
-    setup: 'npm:@cortexkit/magic-context@0.44.3',
+    setup: 'npm:@cortexkit/magic-context@0.49.123',
     default: true,
     repairs: ['retired-onnx-override', 'magic-context-setup']
   },
   {
     id: 'billion-context',
     name: 'billion-context',
-    spec: 'npm:billion-context@0.1.212',
+    spec: 'npm:billion-context@0.1.219',
     label: 'billion-context (SSH 会话上下文压缩)',
     description: '只给 --ssh 会话用：本地代理压缩上下文。与 magic-context 互斥，由 context-backend 单点加载。',
     default: true,
@@ -89,14 +89,6 @@ export const PI_PLUGIN_CATALOG = [
     default: true
   },
   {
-    id: 'advisor',
-    name: '@juicesharp/rpiv-advisor',
-    spec: 'npm:@juicesharp/rpiv-advisor@2.11.0',
-    label: '@juicesharp/rpiv-advisor (顾问模型)',
-    description: '执行模型可主动向更强的顾问模型征求第二意见；顾问模型用 /advisor 选，写在 ~/.config/rpiv-advisor/advisor.json。',
-    default: true
-  },
-  {
     id: 'paster',
     name: 'pi-paster',
     spec: 'npm:pi-paster@0.2.3',
@@ -116,7 +108,7 @@ export const PI_PLUGIN_CATALOG = [
 ];
 
 // 已退役扩展在 init/update 时卸载，doctor 会报告残留。
-export const PI_RETIRED_PACKAGES = ['pi-cometix-footer', 'pi-btw', 'pi-advisor-flow', 'pi-mcp-adapter', 'pi-nano-context'];
+export const PI_RETIRED_PACKAGES = ['pi-cometix-footer', 'pi-btw', 'pi-advisor-flow', '@juicesharp/rpiv-advisor', 'pi-mcp-adapter', 'pi-nano-context'];
 
 // 旧安装器直接写在 extensions/ 下的 shim。pi 会加载该目录里的每个文件，
 // ssh-aft-compat.ts 与 tool-backend.ts 注册同一批工具，必须删掉。

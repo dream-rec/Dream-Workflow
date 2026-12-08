@@ -61,7 +61,7 @@ npx pitayax init --skip-pi-plugins
 
 两套上下文压缩器互斥，由 `extensions/context-backend.ts` 按启动参数单点加载；工具后端同理由 `extensions/tool-backend.ts` 切换。
 
-`billion-context` 钉在 `0.1.212`，安装时在 `~/.config/billion-context/billion-context.json` 写入 `autoUpdate=false`、`advisoryCheck=false`、`pi.subagents=false`：它的自更新和 critical 公告会绕过版本钉死，内置子代理工具也不在本工作流范围内。压缩间隔按 500K 窗口调大：补成 `maxContextLimit=85%`、`emergencyThresholdPercent=95%`、`nudgeGrowthTokens=300000`、`minPressureBenefitTokens=50000`、`messageTimestamps=true`，首次折叠约 340K；只在缺失时写入，手调值保留，换小窗口模型要按 provider 覆盖。
+`billion-context` 钉在 `0.1.219`，安装时在 `~/.config/billion-context/billion-context.json` 写入 `autoUpdate=false`、`advisoryCheck=false`、`pi.subagents=false`：它的自更新和 critical 公告会绕过版本钉死，内置子代理工具也不在本工作流范围内。压缩间隔按 500K 窗口调大：补成 `maxContextLimit=85%`、`emergencyThresholdPercent=95%`、`nudgeGrowthTokens=300000`、`minPressureBenefitTokens=50000`、`messageTimestamps=true`，首次折叠约 340K；只在缺失时写入，手调值保留，换小窗口模型要按 provider 覆盖。
 
 ---
 
@@ -72,7 +72,7 @@ npx pitayax init --skip-pi-plugins
 | 插件 | 作用 |
 | --- | --- |
 | `pi-tool-display` | 渲染 find/ls、用户消息框和 thinking 标签 |
-| `pi-footer` | 四行状态栏：执行模型 / 顾问模型 / 上下文进度条 / 目录与 tok/s |
+| `pi-footer` | 三行状态栏：执行模型 / 上下文进度条 / 目录与 tok/s |
 | `@arcaneorion/pi-provider-manager` | `/providers` 面板、健康统计与轮询 |
 | `@cortexkit/pi-magic-context` | 本地会话的语义上下文检索 |
 | `billion-context` | `--ssh` 会话的本地代理上下文压缩（与 magic-context 互斥） |
@@ -80,7 +80,6 @@ npx pitayax init --skip-pi-plugins
 | `pi-ssh` | `--ssh` 时 read/write/edit/bash 在远端；ls/find/grep 禁用，改用 bash |
 | `pi-plugin-manager` | `/plugins` 插件管理面板 |
 | `pi-web-access` | 联网检索与网页正文提取 |
-| `@juicesharp/rpiv-advisor` | 顾问模型第二意见 |
 | `pi-paster` | 粘贴图片路径转成图片附件 |
 | `@dietrichgebert/ponytail` | 最小改动模式，自带 ponytail 系列 skill |
 
@@ -97,9 +96,9 @@ npx pitayax init --skip-pi-plugins
 | `extensions/providers.ts` | provider-manager 单入口 |
 | `extensions/tool-backend.ts` | AFT / pi-ssh 按启动参数二选一 |
 | `extensions/context-backend.ts` | magic-context / billion-context 按启动参数二选一 |
-| `extensions/context-line.ts` | footer 上下文行：后端、热力进度条、当前/窗口与实际压缩触发 token |
+| `extensions/context-line.ts` | footer 上下文行：后端、流光边框进度条、当前/窗口与实际压缩触发 token |
 | `extensions/tps.ts` | 把 tok/s 送进 footer 事件槽 |
-| `extensions/pi-footer.json` | 状态栏四行布局 |
+| `extensions/pi-footer.json` | 状态栏三行布局 |
 | `extensions/pi-tool-display/config.json` | 工具显示配置 |
 | `npm/` | 插件按精确版本安装 |
 
@@ -113,10 +112,10 @@ npx pitayax init --skip-pi-plugins
 
 | 补丁 | 作用 |
 | --- | --- |
-| `footer-gradient` | 给 pi-footer 加 `fg: "gradient"` 支持 |
-| `footer-config` | 四行状态栏，保留用户其它 widget；上下文行独占第三行；`--ssh` 下目录位显示远端 `host:path`，状态行只留 ponytail |
-| `pi-ssh-cwd-prompt` | 把 pi-ssh 的远端工作目录写进系统提示的 `<cwd>` 块 |
-| `ponytail-status` | 把 ponytail 的 emoji + 大写状态改成 Nerd Font 图标 + 小写 |
+| `footer-gradient` | 给 pi-footer 加 `fg: "gradient"` 支持，SSH 下批量读取远端 Git 状态 |
+| `footer-config` | 三行状态栏，保留用户其它 widget；上下文行独占第二行；`--ssh` 下目录位显示远端 `host:path`，状态行只留 ponytail |
+| `pi-ssh-cwd-prompt` | 把远端工作目录写进系统提示的 `<cwd>` 块，并给窗脚提供远端 Git 查询 |
+| `ponytail-status` | 把 ponytail 的 emoji + 大写状态改成 Nerd Font 图标 + 小写，full 级别用行首 logo |
 | `footer-tps` | tok/s 接入 footer 事件槽 |
 | `footer-ctx-line` | 安装上下文行扩展：magic 读 `execute_threshold_percentage`，billion 读 `compress.maxContextLimit`，按有效窗口换算成触发 token |
 | `provider-manager-single-entry` | 6 个子模块改由 `providers.ts` 单入口加载 |
@@ -135,7 +134,7 @@ npx pitayax init --skip-pi-plugins
 
 - **版本冲突**：与钉死版本不一致时自动对齐。装完复核包内 `package.json`，仍不一致就先 `pi remove` 再装，报告记为 `aligned` 并写出 `旧版本 → 新版本`；`settings.json` 的 source 也会收紧成精确版本。
 - **清单外扩展**：已登记但不在 `src/pi/catalog.js` 里的包。交互式终端会列出名称和版本，让你选「卸载 / 保留」；非交互终端一律保留并在报告里注明。
-- **已退役扩展**：`pi-cometix-footer`、`pi-btw`、`pi-advisor-flow`、`pi-mcp-adapter`、`pi-nano-context` 直接卸载；`extensions/ssh-aft-compat.ts` 一并删除，它和 `tool-backend.ts` 会注册同一批工具；`.mcp.json` / `mcp-adapter.json` 里对应的退役 server 一并清掉，其它 MCP 条目不动。
+- **已退役扩展**：`pi-cometix-footer`、`pi-btw`、`pi-advisor-flow`、`@juicesharp/rpiv-advisor`、`pi-mcp-adapter`、`pi-nano-context` 直接卸载；`extensions/ssh-aft-compat.ts` 一并删除，它和 `tool-backend.ts` 会注册同一批工具；`.mcp.json` / `mcp-adapter.json` 里对应的退役 server 一并清掉，其它 MCP 条目不动。
 - **billion-context 钉版**：doctor 校验 `autoUpdate=false`、`advisoryCheck=false`、`pi.subagents=false` 以及压缩档位的五个键是否齐全，任一被改回去都会报出来。
 
 ---

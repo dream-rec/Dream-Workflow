@@ -42,25 +42,63 @@ function piSshCwdPromptBlock(indent = '    ') {
   ].join('\n');
 }
 
+const PI_SSH_GIT_SCOPE = '    if (!flag) return;\n';
+const PI_SSH_GIT_ATTACH = '      transport = new SshTransport(connection);\n';
+const PI_SSH_GIT_SHUTDOWN = '  pi.on("session_shutdown", async () => {\n';
+const PI_SSH_GIT_RESET = '    Reflect.deleteProperty(globalThis, "__piSshGit");\n';
+const PI_SSH_GIT_READER = [
+  '      const conn = connection;',
+  '      Object.assign(globalThis, {',
+  '        __piSshGit: {',
+  '          key: JSON.stringify([conn.remote, conn.port, conn.remoteCwd]),',
+  '          exec: (command: string) => pi.exec("ssh", [',
+  '            "-T", "-o", "BatchMode=yes", "-o", "ControlMaster=no",',
+  '            ...buildSshBaseArgs(conn.port), "--", conn.remote,',
+  '            `cd -- ${shellQuote(conn.remoteCwd)} && {\\n${command}\\n}`',
+  '          ], { timeout: 2000 })',
+  '        }',
+  '      });',
+  ''
+].join('\n');
+
+function hasSshGitReader(source) {
+  return source?.includes(PI_SSH_GIT_READER) && source.includes(PI_SSH_GIT_SHUTDOWN + PI_SSH_GIT_RESET);
+}
+
+function patchSshGitReader(source, file) {
+  if (hasSshGitReader(source)) return source;
+  if (![PI_SSH_GIT_SCOPE, PI_SSH_GIT_ATTACH, PI_SSH_GIT_SHUTDOWN].every((anchor) => source.split(anchor).length === 2)) {
+    throw new Error(`无法安全接入 pi-ssh 的远端 Git 查询，上游实现可能已变更: ${file}`);
+  }
+  return source
+    .replace(PI_SSH_GIT_SCOPE, PI_SSH_GIT_SCOPE + PI_SSH_GIT_RESET)
+    .replace(PI_SSH_GIT_ATTACH, PI_SSH_GIT_ATTACH + PI_SSH_GIT_READER)
+    .replace(PI_SSH_GIT_SHUTDOWN, PI_SSH_GIT_SHUTDOWN + PI_SSH_GIT_RESET);
+}
+
 const TOOL_DISPLAY_SSH_MARK = '// pitaya:ssh-tool-ownership';
 const TOOL_DISPLAY_SSH_BLOCK =
   /[ \t]*\/\/ pitaya:ssh-tool-ownership[^\n]*\r?\n[ \t]*if \(\r?\n[ \t]*\(toolName === "grep" \|\| toolName === "find" \|\| toolName === "ls"\) &&\r?\n[ \t]*process\.argv\.some\(\(arg\) => arg === "--ssh" \|\| arg\.startsWith\("--ssh="\)\)\r?\n[ \t]*\) \{\r?\n[ \t]*return;\r?\n[ \t]*\}\r?\n/;
 
 const PONYTAIL_STATUS_MARK = '// ponytail: nerd font icons';
+// 已打过旧字形补丁的文件也带标记，所以校验靠新版块独有的 logo 行。
+const PONYTAIL_STATUS_SIGNATURE = 'const logo = currentMode === "full"';
 const PONYTAIL_STATUS_PATTERN =
   /([ \t]*)const levelIcons = \{ lite: "🌿", full: "⚡", ultra: "🔥" \};\r?\n\s*const icon = levelIcons\[currentMode\] \|\| "";\r?\n\s*const label = currentMode\.toUpperCase\(\);\r?\n\s*const indicator = isActive \? theme\.fg\("accent", "●"\) : theme\.fg\("dim", "○"\);\r?\n\s*c\.ui\.setStatus\("ponytail", indicator \+ " 🐴 " \+ theme\.fg\("muted", "ponytail: "\) \+ theme\.fg\("text", icon \+ " " \+ label\)\);/;
-const PONYTAIL_PATCHED_PATTERN =
-  /[ \t]*\/\/[ \t]*ponytail:[ \t]*nerd font icons[^\n]*\r?\n[\s\S]*?c\.ui\.setStatus\("ponytail", [^\n]+\);/;
+const PONYTAIL_OLD_BLOCK_PATTERN =
+  /[ \t]*\/\/[ \t]*ponytail:[ \t]*nerd font icons[^\n]*\r?\n(?:[ \t]*const (?:levelIcons|levelColors|logo|icon|label|color|indicator) = [^\n]*\r?\n)+[ \t]*c\.ui\.setStatus\("ponytail"[^\n]*\r?\n/;
 
 function ponytailStatusBlock(eol, indent) {
   return [
     `${indent}// ponytail: nerd font icons, lowercase label, and the active indicator moved to the right`,
-    `${indent}const levelIcons = { lite: "󰛓", full: "󰖌", ultra: "󰈸" };`,
+    `${indent}const levelIcons = { lite: "\\u{f06d3}", ultra: "\\u{f0238}" };`,
     `${indent}const levelColors = { lite: "success", full: "warning", ultra: "error" };`,
-    `${indent}const icon = levelIcons[currentMode] || "";`,
+    `${indent}const logo = currentMode === "full" ? "\\ue26d" : "\\uef51";`,
+    `${indent}const icon = levelIcons[currentMode];`,
+    `${indent}const label = icon ? \`\${icon} \${currentMode}\` : currentMode;`,
     `${indent}const color = levelColors[currentMode] || "text";`,
     `${indent}const indicator = isActive ? theme.fg("accent", "●") : theme.fg("dim", "○");`,
-    `${indent}c.ui.setStatus("ponytail", theme.fg("thinkingXhigh", "") + " " + theme.fg("muted", "ponytail: ") + theme.fg(color, icon + " " + currentMode) + " " + indicator);`
+    `${indent}c.ui.setStatus("ponytail", theme.fg("thinkingXhigh", logo) + " " + theme.fg("muted", "ponytail: ") + theme.fg(color, label) + " " + indicator);`
   ].join(eol);
 }
 
@@ -392,10 +430,9 @@ export const REPAIRS = {
     }
   },
 
-  // pi-ssh 0.4.0 只把 "Current working directory:" 改写成远端；pi 0.87 的系统提示
-  // 用 <cwd> 块，不改就会让模型以为自己在本机目录。
+  // 把已解析的 SSH 工作目录交给提示词和窗脚，避免两处各自解析启动参数。
   'pi-ssh-cwd-prompt': {
-    label: 'pi-ssh 远端工作目录写入系统提示',
+    label: 'pi-ssh 工作目录提示与远端 Git 查询',
     phase: 'files',
     async apply({ agentDir }) {
       const file = path.join(piPackageDir('pi-ssh', agentDir), 'index.ts');
@@ -403,24 +440,25 @@ export const REPAIRS = {
         return { changed: false, action: 'skipped', path: file, reason: 'pi-ssh 未安装' };
       }
       const source = await readFile(file, 'utf8');
-      if (source.includes(PI_SSH_CWD_MARK)) {
-        return { changed: false, action: 'unchanged', path: file };
+      let next = source;
+      if (!next.includes(PI_SSH_CWD_MARK)) {
+        if (!PI_SSH_CWD_PATTERN.test(next)) {
+          throw new Error(`无法安全改写 pi-ssh 的工作目录提示，上游实现可能已变更: ${file}`);
+        }
+        next = next.replace(PI_SSH_CWD_PATTERN, () => piSshCwdPromptBlock());
       }
-      if (!PI_SSH_CWD_PATTERN.test(source)) {
-        throw new Error(`无法安全改写 pi-ssh 的工作目录提示，上游实现可能已变更: ${file}`);
-      }
-      await writeTextFile(file, source.replace(PI_SSH_CWD_PATTERN, () => piSshCwdPromptBlock()));
-      return { changed: true, action: 'updated', path: file };
+      return writeIfChanged(file, patchSshGitReader(next, file));
     },
     async check({ agentDir }) {
       const file = path.join(piPackageDir('pi-ssh', agentDir), 'index.ts');
       if (!(await pathExists(file))) {
         return { name: 'Pi pi-ssh remote cwd prompt', ok: true, hint: 'pi-ssh 未安装。' };
       }
+      const source = await readTextIfExists(file);
       return {
-        name: 'Pi pi-ssh remote cwd prompt',
-        ok: (await readTextIfExists(file))?.includes(PI_SSH_CWD_MARK) ?? false,
-        hint: `pi-ssh does not rewrite the <cwd> system prompt block. Run pitaya update to repair ${file}`
+        name: 'Pi pi-ssh remote cwd and Git reader',
+        ok: Boolean(source?.includes(PI_SSH_CWD_MARK) && hasSshGitReader(source)),
+        hint: `Run pitaya update to restore the pi-ssh workspace patch in ${file}.`
       };
     }
   },
@@ -458,8 +496,8 @@ export const REPAIRS = {
     }
   },
 
-  // ponytail 上游把状态做成 emoji + 大写（⚡ FULL），本机配置是 Nerd Font 小写。
-  // 不补这一层，Ubuntu 等新机器会显示成上游默认样式。
+  // ponytail 上游把状态做成 emoji + 大写（⚡ FULL），本机配置是 Nerd Font 小写，
+  // 且 full 级别用行首 logo 取代级别字形。不补这一层，新机器会显示成上游默认样式。
   'ponytail-status': {
     label: 'ponytail 状态栏字形与大小写',
     phase: 'files',
@@ -474,27 +512,21 @@ export const REPAIRS = {
       }
       const source = await readFile(file, 'utf8');
       const eol = source.includes('\r\n') ? '\r\n' : '\n';
-      const expectedBlock = ponytailStatusBlock(eol, '    ');
-      if (source.includes(expectedBlock)) {
+      if (source.includes(ponytailStatusBlock(eol, '    '))) {
         return { changed: false, action: 'unchanged', path: file };
       }
-      if (source.includes(PONYTAIL_STATUS_MARK)) {
-        if (PONYTAIL_PATCHED_PATTERN.test(source)) {
-          const updated = source.replace(PONYTAIL_PATCHED_PATTERN, (match) => {
-            const indent = match.match(/^[ \t]*/)?.[0] ?? '    ';
-            return ponytailStatusBlock(eol, indent);
-          });
-          await writeTextFile(file, updated);
-          return { changed: true, action: 'updated', path: file };
-        }
-      }
-      const match = PONYTAIL_STATUS_PATTERN.exec(source);
+      // 先认旧补丁块（字形已换但样式过时），再退回上游 emoji 原版。
+      const patched = PONYTAIL_OLD_BLOCK_PATTERN.exec(source);
+      const match = patched ?? PONYTAIL_STATUS_PATTERN.exec(source);
       if (!match) {
         throw new Error(`无法安全接管 ponytail 状态栏，上游实现可能已变更: ${file}`);
       }
-      const indent = match[1] ?? '    ';
-      await writeTextFile(file, source.replace(PONYTAIL_STATUS_PATTERN, () => ponytailStatusBlock(eol, indent)));
-      return { changed: true, action: 'updated', path: file };
+      const indent = /^[ \t]*/.exec(match[0])[0];
+      const next = patched
+        ? source.replace(PONYTAIL_OLD_BLOCK_PATTERN, ponytailStatusBlock(eol, indent) + eol)
+        : source.replace(PONYTAIL_STATUS_PATTERN, () => ponytailStatusBlock(eol, indent));
+      await writeTextFile(file, next);
+      return { changed: true, action: patched ? 'aligned' : 'updated', path: file };
     },
     async check({ agentDir }) {
       const file = path.join(
@@ -505,14 +537,11 @@ export const REPAIRS = {
       if (!(await pathExists(file))) {
         return { name: 'Pi ponytail status style', ok: true, hint: 'ponytail 未安装。' };
       }
-      const source = (await readTextIfExists(file)) ?? '';
+      const source = await readTextIfExists(file);
       return {
         name: 'Pi ponytail status style',
-        ok:
-          source.includes(PONYTAIL_STATUS_MARK) &&
-          source.includes('full: "󰖌"') &&
-          source.includes('theme.fg("thinkingXhigh", "")'),
-        hint: `ponytail still renders outdated status icon or upstream style. Run pitaya update to repair ${file}`
+        ok: Boolean(source?.includes(PONYTAIL_STATUS_MARK) && source.includes(PONYTAIL_STATUS_SIGNATURE)),
+        hint: `ponytail still renders the upstream emoji/uppercase status, or keeps the retired full-level icon. Run pitaya update to repair ${file}`
       };
     }
   },
@@ -570,7 +599,7 @@ export const REPAIRS = {
         changed: true,
         action: 'updated',
         path: configPath,
-        reason: `补齐执行模型图标、顾问行、上下文行与 tok/s；原配置已备份到 ${path.basename(backup)}`
+        reason: `补齐执行模型图标、上下文行与 tok/s；原配置已备份到 ${path.basename(backup)}`
       };
     },
     async check({ agentDir, packageRoot }) {
@@ -583,7 +612,7 @@ export const REPAIRS = {
       return {
         name: 'Pi footer config',
         ok: issues.length === 0,
-        hint: issues.length ? `${issues.join('、')}。Run pitaya update.` : '执行模型、顾问行、上下文行与 tok/s 已对齐模板。'
+        hint: issues.length ? `${issues.join('、')}。Run pitaya update.` : '执行模型、上下文行与 tok/s 已对齐模板。'
       };
     }
   },

@@ -10,7 +10,7 @@
         "enabled": true,
         "options": {
           "raw": false,
-          "icon": " ",
+          "icon": " ",
           "fg": "gradient",
           "bg": "default",
           "bold": false
@@ -28,38 +28,6 @@
           "fg": "cyan",
           "bg": "default",
           "bold": false
-        }
-      }
-    ],
-    [
-      {
-        "id": "event-mu553nex-advisor-model",
-        "type": "event",
-        "enabled": true,
-        "options": {
-          "raw": false,
-          "hideWhenEmpty": true,
-          "icon": " ",
-          "text": "",
-          "fg": "gradient:ice",
-          "bg": "default",
-          "bold": false,
-          "widgetId": "advisor-model"
-        }
-      },
-      {
-        "id": "event-mu553nex-advisor-effort",
-        "type": "event",
-        "enabled": true,
-        "options": {
-          "raw": false,
-          "hideWhenEmpty": true,
-          "icon": "󰧑 ",
-          "text": "",
-          "fg": "cyan",
-          "bg": "default",
-          "bold": false,
-          "widgetId": "advisor-effort"
         }
       }
     ],
