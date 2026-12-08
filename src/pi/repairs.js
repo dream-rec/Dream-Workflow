@@ -81,8 +81,8 @@ const TOOL_DISPLAY_SSH_BLOCK =
   /[ \t]*\/\/ pitaya:ssh-tool-ownership[^\n]*\r?\n[ \t]*if \(\r?\n[ \t]*\(toolName === "grep" \|\| toolName === "find" \|\| toolName === "ls"\) &&\r?\n[ \t]*process\.argv\.some\(\(arg\) => arg === "--ssh" \|\| arg\.startsWith\("--ssh="\)\)\r?\n[ \t]*\) \{\r?\n[ \t]*return;\r?\n[ \t]*\}\r?\n/;
 
 const PONYTAIL_STATUS_MARK = '// ponytail: nerd font icons';
-// 已打过旧字形补丁的文件也带标记，所以校验靠新版块独有的 logo 行。
-const PONYTAIL_STATUS_SIGNATURE = 'const logo = currentMode === "full"';
+// 已打过旧字形补丁的文件也带标记，所以校验靠新版块独有的 full 级别字形（0.8.9 曾把它错放到行首）。
+const PONYTAIL_STATUS_SIGNATURE = 'const levelIcons = { lite: "\\u{f06d3}", full: "\\ue26d"';
 const PONYTAIL_STATUS_PATTERN =
   /([ \t]*)const levelIcons = \{ lite: "🌿", full: "⚡", ultra: "🔥" \};\r?\n\s*const icon = levelIcons\[currentMode\] \|\| "";\r?\n\s*const label = currentMode\.toUpperCase\(\);\r?\n\s*const indicator = isActive \? theme\.fg\("accent", "●"\) : theme\.fg\("dim", "○"\);\r?\n\s*c\.ui\.setStatus\("ponytail", indicator \+ " 🐴 " \+ theme\.fg\("muted", "ponytail: "\) \+ theme\.fg\("text", icon \+ " " \+ label\)\);/;
 const PONYTAIL_OLD_BLOCK_PATTERN =
@@ -91,14 +91,12 @@ const PONYTAIL_OLD_BLOCK_PATTERN =
 function ponytailStatusBlock(eol, indent) {
   return [
     `${indent}// ponytail: nerd font icons, lowercase label, and the active indicator moved to the right`,
-    `${indent}const levelIcons = { lite: "\\u{f06d3}", ultra: "\\u{f0238}" };`,
+    `${indent}const levelIcons = { lite: "\\u{f06d3}", full: "\\ue26d", ultra: "\\u{f0238}" };`,
     `${indent}const levelColors = { lite: "success", full: "warning", ultra: "error" };`,
-    `${indent}const logo = currentMode === "full" ? "\\ue26d" : "\\uef51";`,
-    `${indent}const icon = levelIcons[currentMode];`,
-    `${indent}const label = icon ? \`\${icon} \${currentMode}\` : currentMode;`,
+    `${indent}const icon = levelIcons[currentMode] || "";`,
     `${indent}const color = levelColors[currentMode] || "text";`,
     `${indent}const indicator = isActive ? theme.fg("accent", "●") : theme.fg("dim", "○");`,
-    `${indent}c.ui.setStatus("ponytail", theme.fg("thinkingXhigh", logo) + " " + theme.fg("muted", "ponytail: ") + theme.fg(color, label) + " " + indicator);`
+    `${indent}c.ui.setStatus("ponytail", theme.fg("thinkingXhigh", "\\uef51") + " " + theme.fg("muted", "ponytail: ") + theme.fg(color, icon + " " + currentMode) + " " + indicator);`
   ].join(eol);
 }
 

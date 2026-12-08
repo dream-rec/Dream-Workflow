@@ -4,15 +4,25 @@ import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 /**
- * pi-footer 的上下文行：后端 | 进度条 当前/窗口 百分比 | 实际触发 token。
- * 边框单独着色，流光经过时不改变填充颜色。
+ * pi-footer 的上下文行：后端 | 点阵进度条 当前/窗口 百分比 | 实际触发 token。
+ * 进度条用点阵（每格竖排三点），未用段留暗点，已用段亮点，扫光只在已用段内流动。
  * 百分比按原始模型窗口；阈值按扣除输出预留后的有效窗口换算成 token。
  */
 const STATUS_KEY = "ctx-line";
 const BACKEND_KEY = "__piContextBackend";
-const BAR_WIDTH = 22;
-const SWEEP_MS = 3800;
-const GLOW_WIDTH = 6;
+const BAR_WIDTH = 15;
+// 扫光沿用 advisor 行的 ice 高光，3s 从左到右扫过已用段。
+const SWEEP_MS = 3000;
+// 盲文满格 U+28FF：一格 2 列 × 4 行，四行墨迹居中且横向点距是单列字形的一半。
+const DOT_GLYPH = "\u28ff";
+// 盲文不走终端那套过暗前景色钳制，轨道色可以压得很低。
+const DOT_TRACK: Rgb = [62, 70, 98];
+const DOT_SWEEP: Rgb = [255, 255, 255];
+const DOT_RAMP: ReadonlyArray<Rgb> = [
+  [72, 178, 226],
+  [120, 214, 242],
+  [168, 232, 248]
+];
 const DEFAULT_MAGIC_THRESHOLD = 65;
 const DEFAULT_BILLION_THRESHOLD = 75;
 const MAX_OUTPUT_RESERVE_RATIO = 0.25;
@@ -30,10 +40,6 @@ const BILLION_COLOR: Rgb = [249, 226, 175];
 const TEXT: Rgb = [192, 202, 245];
 const MUTED: Rgb = [110, 118, 150];
 const SEP: Rgb = [200, 200, 210];
-const EMPTY: Rgb = [78, 82, 108];
-const DANGER: Rgb = [150, 64, 86];
-const GLOW: Rgb = [178, 234, 255];
-const FILL_BASE: Rgb = [16, 20, 30];
 const SOFT_RED: Rgb = [200, 110, 130];
 const RED: Rgb = [247, 118, 142];
 
@@ -70,10 +76,15 @@ export default function contextLine(pi: ExtensionAPI): void {
         return;
       }
       drawFrame = () => {
-        const line = formatLine(data);
-        if (line === lastLine) return;
-        ctx.ui.setStatus(STATUS_KEY, line);
-        lastLine = line;
+        try {
+          const line = formatLine(data);
+          if (line === lastLine) return;
+          ctx.ui.setStatus(STATUS_KEY, line);
+          lastLine = line;
+        } catch {
+          // 帧回调在 footer 定时器里，抛错会刷屏并把输入框冲掉。停掉这一帧，等下一次上下文更新再画。
+          drawFrame = undefined;
+        }
       };
       drawFrame();
     } catch {
@@ -119,7 +130,8 @@ function readLineData(ctx: ExtensionContext): LineData | undefined {
 }
 
 function formatLine({ backend, percent, tokens, window, threshold }: LineData): string {
-  const used = Math.round((percent / 100) * BAR_WIDTH);
+  // 保留小数，点阵按半格精度表现填充边缘。
+  const used = (percent / 100) * BAR_WIDTH;
   const mark = Math.max(
     1,
     Math.min(BAR_WIDTH, Math.round((threshold.tokens / window) * BAR_WIDTH))
@@ -132,7 +144,6 @@ function formatLine({ backend, percent, tokens, window, threshold }: LineData): 
       ? `${fg(MUTED)}--/${formatTokens(window)}${RESET}`
       : `${fg(TEXT)}${formatTokens(tokens)}${fg(MUTED)}/${formatTokens(window)} ` +
         `${fg(fillColor(Math.max(used - 1, 0), mark))}${Math.round(percent)}%${RESET}`;
-
   return (
     `${fg(backend === "billion" ? BILLION_COLOR : MAGIC_COLOR)}${ICON} ${backend}${RESET}` +
     sep +
@@ -142,25 +153,26 @@ function formatLine({ backend, percent, tokens, window, threshold }: LineData): 
   );
 }
 
-function renderBar(used: number, mark: number): string {
-  const phase = (Date.now() % SWEEP_MS) / SWEEP_MS;
-  const sweep = phase * (BAR_WIDTH + 1 + GLOW_WIDTH * 2) - GLOW_WIDTH - 1;
-  const cells: string[] = [];
-  // 横边贴住字符格的顶部和底部，两端从相邻格封住底色。
-  for (let index = -1; index <= BAR_WIDTH; index += 1) {
-    const light = Math.max(0, 1 - Math.abs(index - sweep) / GLOW_WIDTH);
-    const border = mixColor(index >= mark ? DANGER : EMPTY, GLOW, light ** 2);
-    const background = index >= 0 && index < used
-      ? `\x1b[48;2;${mixColor(FILL_BASE, fillColor(index, mark), 0.45).join(";")}m`
-      : "\x1b[49m";
-    const glyph = index === -1 ? "▕" : index === BAR_WIDTH ? "▏" : "\u{1fb80}";
-    cells.push(`${fg(border)}${background}${glyph}`);
+export function renderBar(used: number, mark: number, now = Date.now()): string {
+  const phase = (now % SWEEP_MS) / SWEEP_MS;
+  const head = phase * Math.max(1, used - 1);
+  let out = "";
+  for (let index = 0; index < BAR_WIDTH; index += 1) {
+    const fill = Math.max(0, Math.min(1, used - index));
+    const ramp = index >= mark ? RED : rampColor(DOT_RAMP, index / Math.max(1, mark - 1));
+    // 点阵始终满格：填充深度只通过颜色，边缘格按小数比例向轨道色靠。
+    const ink = mixColor(DOT_TRACK, ramp, fill);
+    const distance = Math.abs(index - head);
+    const glow = fill > 0 && distance <= 2.2 ? ((2.2 - distance) / 2.2) * fill : 0;
+    out += `${fg(mixColor(ink, DOT_SWEEP, glow))}${DOT_GLYPH}`;
   }
-  return `${cells.join("")}${RESET}`;
+  return `${out}${RESET}`;
 }
 
-function fillColor(index: number, mark: number): Rgb {
-  return index < mark ? heat((index + 0.5) / mark) : RED;
+function rampColor(stops: ReadonlyArray<Rgb>, t: number): Rgb {
+  const scaled = Math.max(0, Math.min(1, t)) * (stops.length - 1);
+  const index = Math.min(stops.length - 2, Math.floor(scaled));
+  return mixColor(stops[index] ?? stops[0], stops[index + 1] ?? stops[0], scaled - index);
 }
 
 function resolveThreshold(
@@ -303,6 +315,12 @@ function formatTokens(value: number): string {
   return `${thousands >= 10 ? Math.round(thousands) : thousands.toFixed(1)}k`;
 }
 
+/** 百分比按当前填充离阈值刻度的比例取色，和边框流光无关。 */
+function fillColor(position: number, mark: number): Rgb {
+  const tick = Math.max(1, Math.min(BAR_WIDTH - 1, mark)) - 1;
+  return heat(Math.max(0, Math.min(1, position / Math.max(1, tick))));
+}
+
 function heat(t: number): Rgb {
   for (let index = 0; index < HEAT.length - 1; index += 1) {
     const [start, from] = HEAT[index];
@@ -322,4 +340,11 @@ function mixColor(from: Rgb, to: Rgb, ratio: number): Rgb {
 
 function fg(rgb: Rgb): string {
   return `\x1b[38;2;${rgb[0]};${rgb[1]};${rgb[2]}m`;
+}
+function bg(rgb: Rgb): string {
+  return `\x1b[48;2;${rgb[0]};${rgb[1]};${rgb[2]}m`;
+}
+
+function underlineColor(rgb: Rgb): string {
+  return `\x1b[58;2;${rgb[0]};${rgb[1]};${rgb[2]}m`;
 }

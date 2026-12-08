@@ -96,7 +96,7 @@ npx pitayax init --skip-pi-plugins
 | `extensions/providers.ts` | provider-manager 单入口 |
 | `extensions/tool-backend.ts` | AFT / pi-ssh 按启动参数二选一 |
 | `extensions/context-backend.ts` | magic-context / billion-context 按启动参数二选一 |
-| `extensions/context-line.ts` | footer 上下文行：后端、流光边框进度条、当前/窗口与实际压缩触发 token |
+| `extensions/context-line.ts` | footer 上下文行：后端、盲文点阵进度条（15 格、3s 扫光）、当前/窗口与实际压缩触发 token |
 | `extensions/tps.ts` | 把 tok/s 送进 footer 事件槽 |
 | `extensions/pi-footer.json` | 状态栏三行布局 |
 | `extensions/pi-tool-display/config.json` | 工具显示配置 |

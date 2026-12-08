@@ -1,6 +1,6 @@
 {
   "name": "pitayax",
-  "version": "0.8.9",
+  "version": "0.9.0",
   "description": "Personal Pi installer: pinned plugins, prompt preferences and patches.",
   "type": "module",
   "bin": {
